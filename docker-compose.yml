@@ -1,0 +1,19 @@
+services:
+  lute-analyzer:
+    build: .
+    ports:
+      - "5002:5002"
+    volumes:
+      # Change this to the folder on your machine that contains lute.db
+      - /path/to/your/lute/data:/lute_data:ro
+    environment:
+      - LUTE_DB_PATH=/lute_data/lute.db
+      # Change this to the URL where your Lute instance is reachable
+      - LUTE_URL=http://localhost:5001
+      - ANALYZER_PORT=5002
+      # JSON mapping of Lute language name -> spaCy model name.
+      # Must match the language names inside Lute exactly.
+      # Add entries for each language you use, e.g.:
+      #   SPACY_MODELS={"German": "de_core_news_sm", "English": "en_core_web_sm"}
+      # Also add the corresponding spaCy download line(s) in the Dockerfile.
+      - 'SPACY_MODELS={"German": "de_core_news_sm"}'

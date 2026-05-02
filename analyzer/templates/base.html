@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Lute Text Analyzer{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script>
+    (function(){
+        var stored = localStorage.getItem('lute-text-analyzer.theme');
+        var theme = stored || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        if (theme === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+    })();
+    </script>
+    {% block head %}{% endblock %}
+</head>
+<body>
+    <header>
+        <div class="header-inner">
+            <h1><a href="/">Lute Text Analyzer</a></h1>
+            <nav class="header-nav">
+                <a href="/">Books</a>
+                <a href="{{ url_for('manual.index') }}">Manual</a>
+                <button class="theme-toggle" id="theme-toggle-btn" type="button">Dark</button>
+            </nav>
+        </div>
+    </header>
+    <main>
+        {% block content %}{% endblock %}
+    </main>
+    {% block scripts %}{% endblock %}
+    <script>
+    (function(){
+        var btn = document.getElementById('theme-toggle-btn');
+        function applyTheme(theme) {
+            if (theme === 'dark') {
+                document.documentElement.setAttribute('data-theme', 'dark');
+                btn.textContent = 'Light';
+            } else {
+                document.documentElement.removeAttribute('data-theme');
+                btn.textContent = 'Dark';
+            }
+        }
+        var current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+        applyTheme(current);
+        btn.addEventListener('click', function() {
+            current = current === 'dark' ? 'light' : 'dark';
+            applyTheme(current);
+            localStorage.setItem('lute-text-analyzer.theme', current);
+        });
+    })();
+    </script>
+</body>
+</html>

@@ -1,0 +1,294 @@
+{% extends "base.html" %}
+
+{% block title %}Manual — Lute Text Analyzer{% endblock %}
+
+{% block content %}
+<section class="manual-page">
+
+    <article class="manual-hero">
+        <div class="eyebrow">User manual</div>
+        <h2>How to use the Lute Text Analyzer</h2>
+        <p>This addon reads your Lute database and ranks your books by how useful they are <em>for you</em> right now — based on the vocabulary levels you've already assigned in Lute and on how important the vocabulary in each book is across your whole collection.</p>
+    </article>
+
+    <div class="manual-quickstart">
+        <h3>Quick start — 4 steps to your first recommendation</h3>
+        <ol>
+            <li><strong>Select books</strong> — check the books you want to compare in the <strong>Books</strong> tab.</li>
+            <li><strong>Set the slider</strong> — pick your study mode (Easy reading / Comfortable / Intensive). Start at <em>Comfortable</em> if unsure.</li>
+            <li><strong>Analyze</strong> — click <strong>Analyze Selected</strong> (relative ranking) or <strong>Analyze vs All in Language</strong> (rank against your full library).</li>
+            <li><strong>Read the sections</strong> — books are grouped by distance to your target (<em>Easier than your target</em>, <em>On target</em>, <em>Harder than your target</em>) and ranked by vocabulary utility within each group.</li>
+        </ol>
+        <p class="manual-quickstart-tip">Click <strong>Details</strong> on any book to see a vocabulary breakdown, or <strong>Open full details</strong> for the complete per-book dashboard.</p>
+    </div>
+
+    <div class="manual-grid">
+
+        <article class="manual-card">
+            <h3>What the sections mean</h3>
+            <p>Sections are based on each book's <strong>distance to your target difficulty</strong> (set by the slider). The default tolerance is <strong>±5%</strong>.</p>
+            <p><strong>On target</strong> <span class="fit-badge badge-easy">In zone</span> — difficulty within ±5% of your target. The productive range for the study mode you picked.</p>
+            <p><strong>Easier than your target</strong> <span class="fit-badge badge-moderate">Below</span> — difficulty more than 5% below your target. Comfortable reading, but light on new vocabulary for the level you asked for.</p>
+            <p><strong>Harder than your target</strong> <span class="fit-badge badge-hard">Above</span> — difficulty more than 5% above your target. Likely too tiring at the study mode you chose; raise the slider or come back later.</p>
+            <p>Within each section, books are ranked by <strong>vocabulary utility</strong> (1–5 stars). An on-target book always ranks above an out-of-zone book, regardless of importance — vocabulary utility only orders books <em>within</em> the same section.</p>
+        </article>
+
+        <article class="manual-card">
+            <h3>What "Difficulty" means</h3>
+            <p>Difficulty is <em>not</em> just the % of words you don't know. A book is difficult if it has many words at low learning levels (1–2), even if you've technically seen all of them. A book is easier if its vocabulary is at higher levels (4–5), even if a few words are new.</p>
+            <p>The score blends the average hardness of each token with the fraction of truly unseen words: <code>0.6 × average hardness + 0.4 × unknown ratio</code>. It is a measure of <em>overall reading effort</em>, not a simple percentage of words you won't understand. To avoid misreading it as "I'll struggle with X% of this book," difficulty is shown only as a categorical badge: <span class="fit-badge badge-easy">Easy</span> &lt;20%, <span class="fit-badge badge-moderate">Moderate</span> 20–40%, <span class="fit-badge badge-hard">Challenging</span> 40–60%, <span class="fit-badge badge-very-hard">Very hard</span> &gt;60%.</p>
+        </article>
+
+        <article class="manual-card">
+            <h3>What "Vocab value" means</h3>
+            <p>Vocabulary value measures how useful the vocabulary in a book is <em>for your selected scope</em>. A word scores high if it appears frequently <em>and</em> is spread across many books — not concentrated in one chapter or one book.</p>
+            <p><strong>Vocab value is the ranking driver within each section.</strong> The algorithm normalizes it across all selected books and displays it as a 1–5 star rating: ★★★★★ means the highest vocabulary utility in this batch, ★☆☆☆☆ means the lowest. Sections come first in the sort: a 5-star book in <em>Harder than your target</em> still ranks below a 1-star book that is <em>On target</em>.</p>
+            <p><strong>The star rating is relative to your current analysis session.</strong> The same book may show 4 stars in one analysis and 2 stars in another, depending on which books you selected and your word-level settings. This is intentional — it answers "which book has the most useful vocabulary <em>for you, right now, among these books</em>?"</p>
+            <p><strong>Scope matters:</strong> with <em>Analyze Selected</em>, importance is relative to the books you picked. With <em>Analyze vs All in Language</em>, it's relative to everything you have in that language — a better proxy for "important for the language."</p>
+        </article>
+
+        <article class="manual-card">
+            <h3>The Target difficulty slider</h3>
+            <p>The slider has three stops that express your study mode right now. It <strong>defines</strong> the section a book lands in — books within ±5% of your target are <em>On target</em>, the rest are <em>Easier</em> or <em>Harder</em> than your target.</p>
+            <ul>
+                <li><strong>Easy reading</strong> — target ~10% difficulty. Prefer books where nearly all vocabulary is already consolidating; best for extensive reading and fluency practice.</li>
+                <li><strong>Comfortable</strong> — target ~25% difficulty. A balanced study level with a mix of known and new vocabulary. Good default for most sessions.</li>
+                <li><strong>Intensive study</strong> — target ~40% difficulty. Prefer more challenging books with higher reading load; for focused study with a dictionary.</li>
+            </ul>
+            <p>Moving the slider changes which books are <em>On target</em>. A book at 13% difficulty is on target when the slider is at 10%, but in <em>Easier than your target</em> when the slider moves to 25%. Importance only orders books <em>within</em> a section; it never lets a book from <em>Harder</em> jump above a book that is <em>On target</em>.</p>
+        </article>
+
+        <article class="manual-card">
+            <h3>Important lemmas table</h3>
+            <p>Shows the vocabulary with the highest U-score (frequency × dispersion) across the analyzed books. Well-known words (status 99) are hidden by default — they need no action. Check <strong>Show well-known words</strong> above the table to include them. Level 5 (Learned) words remain visible as confirmation that high-value words are already mastered.</p>
+            <p>Sort by <strong>U-Score</strong> to prioritize vocabulary that appears often and is spread across many books. Sort by <strong>Status</strong> to find high-value words you haven't started learning yet.</p>
+        </article>
+
+        <article class="manual-card">
+            <h3>Lemma recovery</h3>
+            <p>If you know <em>laufen</em> (to run) but the book contains <em>läuft</em> (runs), the addon recognizes that <em>läuft</em> is an inflected form of a word you know. These tokens land in the <strong>Lemma known</strong> bucket (shown in blue in the charts), not in Unknown. They still count as some friction, but far less than a truly unseen word.</p>
+            <p>This uses Lute's own parent-word links first, then spaCy as a fallback. Derivational words (e.g. <em>Läufer</em> from <em>laufen</em>) are not recovered automatically — they count as new words unless you've marked them in Lute.</p>
+        </article>
+
+        <article class="manual-card">
+            <h3>Reading the book ranking</h3>
+            <p>Each section shows the first 10 books. Click <strong>Show 10 more</strong> to reveal more. Click <strong>Reset order</strong> next to the "Book ranking" heading to return to the recommendation ranking after re-sorting.</p>
+            <p>The <strong>Vocab</strong> column shows the star rating directly in the table. Expanding a book inline shows:</p>
+            <ul>
+                <li><strong>Vocab ★★★☆☆</strong> — star rating (1–5) for vocabulary utility relative to the current analysis batch. The tooltip confirms the rating is session-relative.</li>
+                <li><strong>New words %</strong> — truly unseen words (no Lute entry, no known lemma form) as a % of content words (stopwords excluded).</li>
+                <li><strong>Tokens / Unique / Pages</strong> — book size metrics.</li>
+                <li><strong>Status breakdown</strong> — all percentages relative to content words.</li>
+            </ul>
+        </article>
+
+        <article class="manual-card">
+            <h3>What the per-book dashboard shows</h3>
+            <ul>
+                <li><strong>Difficulty card</strong> — overall difficulty score with a color label.</li>
+                <li><strong>How this book was ranked</strong> — (shown when opening via the Analysis tab) shows the book's section (<em>On target</em> / <em>Easier</em> / <em>Harder</em>), its rank within that section, its overall rank, a vocabulary-utility bar, and a plain-language summary.</li>
+                <li><strong>Knowledge distribution</strong> — donut breaking down your vocabulary by status level. Stopwords and ignored words are excluded from percentages.</li>
+                <li><strong>Knowledge by frequency tier</strong> — are you covering the most-used words in this book? The tiers show how many top-50, top-200, etc. lemmas you know, are learning, or haven't seen.</li>
+                <li><strong>Difficulty progression</strong> — does the book get harder as you read? Useful for spotting heavy chapters.</li>
+                <li><strong>Vocabulary coverage curve</strong> — if you know the top N most frequent words, you can understand ~X% of this book.</li>
+                <li><strong>New Words — Highest Impact</strong> — truly unseen words, sorted by corpus importance (U-score) when analysis session data is available, or by book frequency otherwise.</li>
+                <li><strong>Words in Progress</strong> — words at Levels 1–4 that appear in this book. Already partially learned, they are your highest-leverage review targets.</li>
+            </ul>
+        </article>
+
+        <article class="manual-card manual-card-wide">
+            <details class="manual-examples">
+            <summary><strong>How difficulty and importance affect the ranking — worked examples</strong> <span class="manual-examples-hint">(click to expand)</span></summary>
+
+            <p style="margin-top:0.75rem;">Three scenarios to build intuition about why books end up where they do. Slider target is <strong>10%</strong> in all examples; tolerance is <strong>±5%</strong>.</p>
+
+            <h4 style="margin-top:1.25rem;">Scenario 1 — Same new words, different level distribution → different section</h4>
+            <p>Imagine two 1000-token books. Both have exactly <strong>50 level-1 words and 50 unknown words</strong>. The only difference is what the other 900 words look like.</p>
+
+            <table class="manual-table">
+                <thead>
+                    <tr><th></th><th>Book A — high-level vocabulary</th><th>Book B — low-level vocabulary</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td>700 tokens at</td><td>Level 4–5 (well-known)</td><td>Level 2–3 (still consolidating)</td></tr>
+                    <tr><td>200 tokens at</td><td>Level 4 (easy)</td><td>Level 3 (moderate)</td></tr>
+                    <tr><td>50 level 1 + 50 unknown</td><td colspan="2">Identical in both books</td></tr>
+                    <tr><td><strong>Difficulty</strong></td><td><strong>11%</strong></td><td><strong>28%</strong></td></tr>
+                    <tr><td><strong>Section (target 10%)</strong></td><td><strong>On target</strong> (within ±5%)</td><td><strong>Harder than target</strong></td></tr>
+                </tbody>
+            </table>
+
+            <p style="margin-top:0.75rem;"><strong>What this means:</strong> Book A is in your zone; Book B isn't. Even with the same number of truly new words, B's 600 level-2/3 tokens make it cognitively tiring at this study mode. Book A appears above Book B in the ranking — and importance cannot change that.</p>
+
+            <h4 style="margin-top:1.5rem;">Scenario 2 — Same section, different vocabulary importance → importance breaks the tie</h4>
+            <p>Both books are <em>On target</em> (12% and 11% difficulty). The only difference is how broadly useful their vocabulary is.</p>
+
+            <table class="manual-table">
+                <thead>
+                    <tr><th></th><th>Book A — core vocabulary</th><th>Book B — specialized vocabulary</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td>Example words</td><td>"time," "work," "place," "make" — appear in every book you own</td><td>"trebuchet," "parchment," "fealty" — unique to this historical novel</td></tr>
+                    <tr><td>Difficulty</td><td>12%</td><td>11%</td></tr>
+                    <tr><td>Vocab utility</td><td>★★★★★</td><td>★★☆☆☆</td></tr>
+                    <tr><td><strong>Rank</strong></td><td><strong>#1</strong></td><td><strong>#2</strong></td></tr>
+                </tbody>
+            </table>
+
+            <p style="margin-top:0.75rem;"><strong>What this means:</strong> Both books are in your zone, so importance decides. Book A's broadly useful vocabulary wins.</p>
+
+            <h4 style="margin-top:1.5rem;">Scenario 3 — More important but harder than target vs. less important but on target</h4>
+            <p>This is the case where importance does <em>not</em> override section. Book Y is much more important, but its difficulty (30%) is far above the 10% target.</p>
+
+            <table class="manual-table">
+                <thead>
+                    <tr><th></th><th>Book X — less important, on target</th><th>Book Y — more important, far above target</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td>Difficulty</td><td>13% (within ±5% of 10%)</td><td>30%</td></tr>
+                    <tr><td>Vocab utility</td><td>★☆☆☆☆</td><td>★★★★★</td></tr>
+                    <tr><td>Section (target 10%)</td><td><strong>On target</strong></td><td><strong>Harder than target</strong></td></tr>
+                    <tr><td><strong>Rank</strong></td><td><strong>#1</strong> (in zone wins)</td><td>Listed in the <em>Harder than target</em> section, below all on-target books</td></tr>
+                </tbody>
+            </table>
+
+            <p style="margin-top:0.75rem;"><strong>What this means:</strong> Book Y has the better vocabulary, but it is too hard for the study mode you picked. Sections come first; importance never lets an above-target book jump above an on-target one. To bring Book Y up, raise your target difficulty toward 30%.</p>
+
+            <p style="margin-top:0.75rem;"><strong>Summary rule:</strong> sections are set by distance to your target. <strong>On target</strong> always ranks above <em>Easier</em> and <em>Harder</em>, no matter the importance. Within a section, importance is the order.</p>
+            </details>
+        </article>
+
+        <article class="manual-card">
+            <h3>When results look wrong</h3>
+            <ol>
+                <li><strong>A book feels easier than the score says.</strong> Check if spaCy is configured for the language — without it, inflected forms aren't recognized and count as unknown. Set <code>SPACY_MODELS</code> in your config.</li>
+                <li><strong>A book's importance seems too low.</strong> Try <em>Analyze vs All in Language</em> — if you analyzed only a few books, importance is computed relative to that small sample.</li>
+                <li><strong>All books fall in "Harder than your target."</strong> Raise the Target difficulty slider, or check that your vocabulary levels in Lute are up to date.</li>
+                <li><strong>Lemma recovery isn't working.</strong> Open the word in Lute and set its parent manually. The addon prefers your manual mappings over spaCy.</li>
+                <li><strong>New words % is 100% or close to it.</strong> The book probably hasn't been opened in Lute yet — Lute only creates word entries when you read a page. Open a few pages in Lute first, then re-analyze.</li>
+                <li><strong>The Vocab stars change every time I analyze.</strong> This is expected. Stars are relative to the books in the current session — a book rated ★★★★★ simply has the highest vocabulary utility in that batch, not an absolute score. Use <em>Analyze vs All in Language</em> for a more stable reference.</li>
+                <li><strong>A book I recently finished still shows many unknown words.</strong> The score reflects your Lute statuses at analysis time. If you haven't updated word statuses after reading, the addon still sees them as unknown. Update them in Lute and re-analyze.</li>
+            </ol>
+        </article>
+
+    </div>
+
+    <details class="manual-technical">
+        <summary>Developer notes — algorithm details</summary>
+
+        <div class="manual-grid" style="margin-top: 1rem;">
+
+            <article class="manual-card manual-card-wide">
+                <h3>Pipeline</h3>
+                <ol>
+                    <li><strong>Tokenize</strong> via Lute's pre-parsed sentences (zero-width-space delimited). Falls back to whitespace splitting. (<code>tokenizer.py</code>)</li>
+                    <li><strong>Lemmatize</strong>: Lute wordparents table → spaCy → token itself. (<code>lemmatizer.py</code>)</li>
+                    <li><strong>Score</strong> each token's difficulty against personal Lute statuses. Stopwords and ignored terms excluded. (<code>difficulty.py</code>)</li>
+                    <li><strong>Compute</strong> importance (U-score), readability, and learning zone per book. (<code>recommendation.py</code>)</li>
+                    <li><strong>Bin</strong> each book by signed distance from your target difficulty: <em>in_zone</em> (|distance| ≤ TOLERANCE), <em>below_zone</em> (too easy), <em>above_zone</em> (too hard).</li>
+                    <li><strong>Sort</strong> lexicographically: <code>(bin_priority, distance_from_zone_edge, −imp_norm)</code>. In-zone books always outrank out-of-zone books; importance breaks ties within a bin. (<code>recommendation.py</code>)</li>
+                </ol>
+            </article>
+
+            <article class="manual-card">
+                <h3>Token difficulty mapping</h3>
+                <table class="manual-table">
+                    <thead><tr><th>Lute status</th><th>Difficulty</th><th>Bucket</th></tr></thead>
+                    <tbody>
+                        <tr><td>99 — Well known</td><td>0.00</td><td>well_known</td></tr>
+                        <tr><td>5 — Learned</td><td>0.05</td><td>level5</td></tr>
+                        <tr><td>4</td><td>0.20</td><td>level4</td></tr>
+                        <tr><td>3</td><td>0.40</td><td>level3</td></tr>
+                        <tr><td>2</td><td>0.60</td><td>level2</td></tr>
+                        <tr><td>1</td><td>0.80</td><td>level1</td></tr>
+                        <tr><td>0 + lemma well-known</td><td>0.15</td><td>lemma_known</td></tr>
+                        <tr><td>0 + lemma being learned</td><td>0.10–0.90</td><td>lemma_known</td></tr>
+                        <tr><td>0 + no known lemma</td><td>1.00</td><td>unknown</td></tr>
+                        <tr><td>98 — Ignored</td><td>excluded</td><td>ignored</td></tr>
+                    </tbody>
+                </table>
+            </article>
+
+            <article class="manual-card">
+                <h3>Ranking: hard bins, then importance</h3>
+                <div class="formula">sort_key = (bin_priority, edge_distance, −imp_norm)</div>
+                <ul>
+                    <li><strong>bin_priority</strong>: <em>in_zone</em> = 0, <em>below_zone</em> = 1 (too easy), <em>above_zone</em> = 2 (frustration zone).</li>
+                    <li><strong>in_zone</strong> means <code>|difficulty − target| ≤ TOLERANCE</code>. Default <code>TOLERANCE = 0.05</code>.</li>
+                    <li><strong>edge_distance</strong> = 0 inside the zone; otherwise <code>|difficulty − target| − TOLERANCE</code>. Used as a tiebreaker so closer-to-target wins inside <em>below_zone</em> / <em>above_zone</em>.</li>
+                    <li><strong>imp_norm</strong> = normalized importance across the batch [0, 1]. Raw importance is mean U-score of non-stopword tokens; normalization sets the highest book to 1.0 and the lowest to 0.0.</li>
+                </ul>
+                <p>An in-zone book always ranks above any out-of-zone book, regardless of importance. Importance only orders books <em>within</em> a bin. The bell-shaped <code>learning_zone_score</code> is still computed (used for bubble-chart color coding) but no longer participates in the sort.</p>
+            </article>
+
+            <article class="manual-card">
+                <h3>U-score (importance)</h3>
+                <div class="formula">u_score = freq_rank_percentile × dispersion_index</div>
+                <p><code>dispersion_index</code> measures how evenly a word is spread across different books (normalized Shannon entropy). It equals 1.0 when perfectly spread and 0.0 when confined to a single text. A word appearing 50 times in one chapter ranks lower than a word appearing 10 times in five different books. (<code>analyzer_service.py</code>)</p>
+            </article>
+
+            <article class="manual-card">
+                <h3>Aggregate difficulty</h3>
+                <div class="formula">difficulty = 0.6 × mean_token_difficulty + 0.4 × unknown_ratio</div>
+                <p><code>unknown_ratio</code> = fraction of scored tokens with difficulty ≥ 0.9 (i.e. truly unseen, not lemma-known). Blending with the mean makes difficulty sensitive to all status levels, not just unknown words. (<code>difficulty.py::aggregate_difficulty</code>)</p>
+            </article>
+
+        </div>
+    </details>
+
+</section>
+
+<style>
+.manual-quickstart {
+    background: var(--surface-2, #f0f4ff);
+    border: 1px solid var(--accent, #4a7fe6);
+    border-left: 4px solid var(--accent, #4a7fe6);
+    border-radius: 6px;
+    padding: 1.25rem 1.5rem;
+    margin-bottom: 1.75rem;
+}
+.manual-quickstart h3 {
+    margin: 0 0 0.75rem;
+    font-size: 1rem;
+    color: var(--text-heading);
+}
+.manual-quickstart ol {
+    margin: 0 0 0.75rem;
+    padding-left: 1.4rem;
+}
+.manual-quickstart li { margin-bottom: 0.4rem; }
+.manual-quickstart-tip {
+    margin: 0;
+    font-size: 0.88rem;
+    color: var(--text-secondary);
+}
+.manual-examples summary {
+    cursor: pointer;
+    padding: 0.25rem 0 0.5rem;
+    user-select: none;
+    list-style: none;
+}
+.manual-examples summary::-webkit-details-marker { display: none; }
+.manual-examples-hint {
+    font-size: 0.82rem;
+    font-weight: normal;
+    color: var(--text-secondary);
+    margin-left: 0.4rem;
+}
+.manual-technical {
+    margin-top: 2rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0 1.25rem;
+}
+.manual-technical summary {
+    padding: 0.85rem 0;
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+    user-select: none;
+}
+.manual-technical summary:hover { color: var(--text-heading); }
+</style>
+{% endblock %}

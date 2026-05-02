@@ -1,0 +1,1018 @@
+{% extends "base.html" %}
+
+{% block title %}Books — Lute Text Analyzer{% endblock %}
+
+{% block head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="main-tabs">
+    <button type="button" class="main-tab-btn active" data-tab="books" onclick="activateMainTab('books')">Books</button>
+    <button type="button" class="main-tab-btn" data-tab="analysis" onclick="activateMainTab('analysis')">Analysis</button>
+</div>
+
+<section id="tab-books" class="main-tab-content">
+    <section class="filters">
+        <div class="filter-row">
+            <label for="filter-language">Language:</label>
+            <select id="filter-language">
+                <option value="">All languages</option>
+                {% for lang in languages %}
+                <option value="{{ lang['LgID'] }}">{{ lang['LgName'] }}</option>
+                {% endfor %}
+            </select>
+
+            <label for="filter-search">Filter:</label>
+            <input type="text" id="filter-search" placeholder="Title or tag — space-separates terms (all must match)" style="min-width: 28em;">
+
+            <button id="btn-filter" type="button">Filter</button>
+            <button id="btn-filter-clear" type="button">Clear</button>
+        </div>
+    </section>
+
+    <section class="preference-panel">
+        <h2>Target difficulty</h2>
+        <div class="preference-row">
+            <div class="preference-value" id="learning-preference-label">Comfortable</div>
+            <input id="learning-preference" class="preference-slider" type="range" min="0" max="2" step="1" value="1" aria-label="Target difficulty">
+        </div>
+        <div class="preference-labels">
+            <span>Easy reading</span>
+            <span>Comfortable</span>
+            <span>Intensive study</span>
+        </div>
+        <p class="chart-help">Books near your target difficulty, ranked by vocabulary importance. See the <a href="{{ url_for('manual.index') }}">Manual</a> for details.</p>
+    </section>
+
+    <section class="book-list">
+        <div class="actions-bar">
+            <button id="btn-select-all" type="button">Select All</button>
+            <button id="btn-deselect-all" type="button">Deselect All</button>
+            <button id="btn-analyze" type="button" class="primary" disabled>Analyze Selected</button>
+            <button id="btn-analyze-language" type="button" class="secondary" disabled>Analyze vs All in Language</button>
+        </div>
+
+        <table id="books-table">
+            <thead>
+                <tr>
+                    <th class="col-check"><input type="checkbox" id="check-all"></th>
+                    <th>Title</th>
+                    <th>Language</th>
+                    <th>Pages</th>
+                    <th>Words</th>
+                    <th>Tags</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="books-body"></tbody>
+        </table>
+
+        <p id="books-empty" class="hidden">No books found matching the filters.</p>
+    </section>
+</section>
+
+<section id="tab-analysis" class="main-tab-content hidden">
+    <div class="analysis-toolbar">
+        <div>
+            <h2>Analysis</h2>
+            <p class="chart-help">Books are ranked by the recommendation algorithm. Click <strong>Difficulty</strong>, <strong>Book</strong>, or <strong>Learn</strong> to re-sort.</p>
+        </div>
+        <button type="button" class="btn-small" onclick="activateMainTab('books')">Back to books</button>
+    </div>
+
+    <div id="analysis-loading" class="analysis-loading hidden">
+        <div class="spinner"></div>
+        <p>Analyzing selected books… this can take a few seconds for large corpora.</p>
+    </div>
+
+    <div id="analysis-empty" class="analysis-empty">
+        Pick one or more books, then run analysis to see the ranking and charts here.
+    </div>
+
+    <div id="analysis-content" class="hidden">
+        <div id="analysis-summary"></div>
+
+        <div class="analysis-charts">
+            <div class="chart-card">
+                <h3>Overall knowledge mix</h3>
+                <p class="chart-help">All selected books combined. Each Lute status level is shown separately.</p>
+                <div class="chart-container chart-sm">
+                    <canvas id="analysis-overall-chart"></canvas>
+                </div>
+            </div>
+            <div class="chart-card">
+                <h3>Books in your library</h3>
+                <p class="chart-help">Each dot is a book. X = difficulty, Y = importance. Color = learning-zone fit (greener = closer to your sweet spot). Click a dot to open its details.</p>
+                <div class="chart-container chart-sm">
+                    <canvas id="analysis-scatter-chart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <section class="analysis-section">
+            <div class="section-heading-row">
+                <h3>Book ranking</h3>
+                <button type="button" class="btn-small" onclick="resetDiffSort()">Reset order</button>
+            </div>
+            <div class="table-wrap">
+                <table class="results-table" id="rankings-table">
+                    <thead id="rankings-head"></thead>
+                    <tbody id="rankings-body"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="analysis-section">
+            <h3>Important lemmas</h3>
+            <p class="chart-help">Sorted by U-score (frequency × dispersion across selected books). Well-known words are hidden by default — they need no action. Click a column to re-sort.</p>
+            <div class="lemmas-controls">
+                <label class="toggle-label">
+                    <input type="checkbox" id="show-well-known"> Show well-known words (status 99)
+                </label>
+            </div>
+            <div class="table-wrap">
+                <table class="results-table" id="lemmas-table">
+                    <thead id="lemmas-head"></thead>
+                    <tbody id="lemmas-body"></tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function(){
+    const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+    Chart.defaults.color = dark ? '#8a8f9e' : '#666';
+    Chart.defaults.borderColor = dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.1)';
+})();
+
+const LUTE_URL = {{ lute_url | tojson }};
+const TARGET_DIFFICULTY_KEY = 'lute-text-analyzer.targetDifficulty';
+const TARGET_DIFFICULTY_DEFAULT = 1;
+const STATE_KEYS = {
+    filter:   'lute-text-analyzer.filter',
+    language: 'lute-text-analyzer.languageId',
+    selected: 'lute-text-analyzer.selectedBookIds',
+    analysis: 'lute-text-analyzer.lastAnalysis',
+    activeTab:'lute-text-analyzer.activeTab',
+};
+
+function readJSON(key, fallback) {
+    try { const v = sessionStorage.getItem(key); return v == null ? fallback : JSON.parse(v); }
+    catch (_) { return fallback; }
+}
+function writeJSON(key, value) {
+    try { sessionStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
+}
+function readStr(key, fallback) {
+    try { const v = sessionStorage.getItem(key); return v == null ? fallback : v; }
+    catch (_) { return fallback; }
+}
+function writeStr(key, value) {
+    try { sessionStorage.setItem(key, value); } catch (_) {}
+}
+
+// Slim ranking table — Book and Difficulty sortable; everything else in the inline detail panel.
+const RANKING_COLUMNS = [
+    { key: '_index',     label: '#',    sortable: false },
+    { key: 'book_title', label: 'Book', sortable: true, asc: true },
+    { key: 'imp_norm',   label: 'Vocab', sortable: true },
+    { key: '_action',    label: '',     sortable: false },
+];
+const RANKING_COLSPAN = RANKING_COLUMNS.length;
+
+const LEMMA_COLUMNS = [
+    { key: '_index',     label: '#',          sortable: false },
+    { key: 'lemma',      label: 'Lemma',      sortable: true, asc: true },
+    { key: 'frequency',  label: 'Freq',       sortable: true },
+    { key: 'dispersion', label: 'Disp',       sortable: true },
+    { key: 'u_score',    label: 'U-Score',    sortable: true },
+    { key: 'user_status',label: 'Status',     sortable: true },
+    { key: '_forms',     label: 'Word Forms', sortable: false },
+];
+
+// Status bucket palette — also used for the donut and detail charts.
+const BUCKET_LABELS = {
+    well_known:  'Well known (99)',
+    level5:      'Level 5 (Learned)',
+    level4:      'Level 4',
+    level3:      'Level 3',
+    level2:      'Level 2',
+    level1:      'Level 1',
+    lemma_known: 'Lemma known (status 0)',
+    unknown:     'New words',
+    ignored:     'Ignored',
+    stopword:    'Stopwords',
+};
+const BUCKET_ORDER = [
+    'well_known', 'level5', 'level4', 'level3', 'level2', 'level1',
+    'lemma_known', 'unknown', 'ignored', 'stopword',
+];
+// Excludes ignored/stopword so charts stay readable
+const CHART_BUCKET_ORDER = [
+    'well_known', 'level5', 'level4', 'level3', 'level2', 'level1',
+    'lemma_known', 'unknown',
+];
+const BUCKET_COLORS = {
+    well_known:  '#1e8449',
+    level5:      '#27ae60',
+    level4:      '#52be80',
+    level3:      '#f4d03f',
+    level2:      '#f39c12',
+    level1:      '#d35400',
+    lemma_known: '#3498db',
+    unknown:     '#c0392b',
+    ignored:     '#7f8c8d',
+    stopword:    '#bdc3c7',
+};
+
+let currentSort = { col: 'frequency', asc: false };
+let currentDiffSort = { col: '_keep', asc: true }; // backend order initially
+let currentLemmas = [];
+let currentRankings = [];
+let originalRankings = []; // backend order preserved for reset
+let currentWeights = null;
+let lastFullData = null;
+let overallChart = null;
+let scatterChart = null;
+let bookDetailChart = null;
+let selectedBookId = null;
+let sectionOffsets = { easy: 10, study: 10, hard: 10 };
+let showWellKnownLemmas = false;
+
+function activateMainTab(name) {
+    document.querySelectorAll('.main-tab-content').forEach(el => {
+        el.classList.toggle('hidden', el.id !== `tab-${name}`);
+    });
+    document.querySelectorAll('.main-tab-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === name);
+    });
+    writeStr(STATE_KEYS.activeTab, name);
+}
+
+function getTargetDifficulty() {
+    const slider = document.getElementById('learning-preference');
+    const v = parseInt(slider ? slider.value : '1', 10);
+    return [10, 25, 40][v] ?? 25;
+}
+
+function setTargetDifficultyLabel(value) {
+    const label = document.getElementById('learning-preference-label');
+    if (label) label.textContent = ['Easy reading', 'Comfortable', 'Intensive study'][value] ?? 'Comfortable';
+}
+
+function diffLabel(score) {
+    if (score < 0.20) return { text: 'Easy', cls: 'badge-easy' };
+    if (score < 0.40) return { text: 'Moderate', cls: 'badge-moderate' };
+    if (score < 0.60) return { text: 'Challenging', cls: 'badge-hard' };
+    return { text: 'Very hard', cls: 'badge-very-hard' };
+}
+
+function fitLabel(lz) {
+    if (lz > 0.7) return { text: 'In zone', cls: 'badge-easy' };
+    if (lz >= 0.3) return { text: 'Near zone', cls: 'badge-moderate' };
+    return { text: 'Out of zone', cls: 'badge-hard' };
+}
+
+function vocabStars(impNorm) {
+    const n = Math.max(1, Math.ceil((impNorm || 0) * 5));
+    return '★'.repeat(n) + '☆'.repeat(5 - n);
+}
+
+function loadTargetDifficulty() {
+    const slider = document.getElementById('learning-preference');
+    if (!slider) return;
+    const stored = parseInt(window.localStorage.getItem(TARGET_DIFFICULTY_KEY), 10);
+    slider.value = (!isNaN(stored) && stored >= 0 && stored <= 2) ? String(stored) : '1';
+    setTargetDifficultyLabel(parseInt(slider.value, 10));
+}
+
+function saveTargetDifficulty(value) {
+    try { window.localStorage.setItem(TARGET_DIFFICULTY_KEY, String(value)); } catch (_) {}
+    setTargetDifficultyLabel(value);
+}
+
+function getFilters() {
+    return {
+        language_id: document.getElementById('filter-language').value,
+        filter: document.getElementById('filter-search').value,
+    };
+}
+
+function persistFilters() {
+    const f = getFilters();
+    writeStr(STATE_KEYS.filter, f.filter || '');
+    writeStr(STATE_KEYS.language, f.language_id || '');
+}
+
+function loadBooks() {
+    const filters = getFilters();
+    persistFilters();
+    const params = new URLSearchParams();
+    if (filters.language_id) params.set('language_id', filters.language_id);
+    if (filters.filter) params.set('filter', filters.filter);
+
+    fetch('/api/books?' + params.toString())
+        .then(r => r.json())
+        .then(books => renderBooks(books));
+}
+
+function renderBooks(books) {
+    const tbody = document.getElementById('books-body');
+    const empty = document.getElementById('books-empty');
+
+    if (books.length === 0) {
+        tbody.innerHTML = '';
+        empty.classList.remove('hidden');
+        return;
+    }
+
+    empty.classList.add('hidden');
+    const savedSelected = new Set(readJSON(STATE_KEYS.selected, []));
+    tbody.innerHTML = books.map(b => {
+        const checked = savedSelected.has(b.id) ? 'checked' : '';
+        return `
+        <tr>
+            <td class="col-check">
+                <input type="checkbox" class="book-check" value="${b.id}" data-lang-id="${b.language_id}" ${checked}>
+            </td>
+            <td>${escapeHtml(b.title)}</td>
+            <td>${escapeHtml(b.language)}</td>
+            <td>${b.pages}</td>
+            <td>${b.words}</td>
+            <td>${escapeHtml(b.tags)}</td>
+            <td>
+                <a href="${LUTE_URL}/read/${b.id}" target="_blank" class="btn-small">Read in Lute</a>
+            </td>
+        </tr>
+    `;}).join('');
+    updateAnalyzeButton();
+}
+
+function getSelectedBookIds() {
+    return Array.from(document.querySelectorAll('.book-check:checked')).map(cb => parseInt(cb.value, 10));
+}
+
+function persistSelectedBookIds() {
+    writeJSON(STATE_KEYS.selected, getSelectedBookIds());
+}
+
+function updateAnalyzeButton() {
+    const selected = getSelectedBookIds();
+    const hasBooks = selected.length > 0;
+    const btn = document.getElementById('btn-analyze');
+    btn.disabled = !hasBooks;
+    btn.textContent = hasBooks ? `Analyze Selected (${selected.length})` : 'Analyze Selected';
+    const btnLang = document.getElementById('btn-analyze-language');
+    btnLang.disabled = !hasBooks;
+    btnLang.textContent = hasBooks ? `Analyze vs All in Language (${selected.length})` : 'Analyze vs All in Language';
+    persistSelectedBookIds();
+}
+
+function analyzeBooks(scope) {
+    const bookIds = getSelectedBookIds();
+    if (bookIds.length === 0) return;
+
+    const btn = scope === 'language'
+        ? document.getElementById('btn-analyze-language')
+        : document.getElementById('btn-analyze');
+    btn.disabled = true;
+    btn.textContent = 'Analyzing…';
+
+    activateMainTab('analysis');
+    showAnalysisLoading();
+    document.getElementById('analysis-loading').scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+    fetch('/analysis/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            book_ids: bookIds,
+            target_difficulty: getTargetDifficulty() / 100,
+            scope: scope,
+        }),
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.error) renderAnalysisError(data.error);
+        else renderAnalysisOutput(data);
+    })
+    .catch(err => renderAnalysisError(`Analysis failed: ${err.message}`))
+    .finally(() => updateAnalyzeButton());
+}
+
+function escapeHtml(str) {
+    const div = document.createElement('div');
+    div.textContent = str == null ? '' : String(str);
+    return div.innerHTML;
+}
+
+function statusLabel(status) {
+    if (status === null || status === undefined) return 'Unseen';
+    if (status === 0) return 'Unknown';
+    if (status >= 1 && status <= 5) return 'Level ' + status;
+    if (status === 98) return 'Ignored';
+    if (status === 99) return 'Well Known';
+    return String(status);
+}
+
+function statusClass(status) {
+    if (status === null || status === undefined || status === 0) return 'diff-hard';
+    if (status >= 4 || status === 99) return 'diff-easy';
+    return 'diff-medium';
+}
+
+function diffColor(score) {
+    if (score < 0.3) return 'diff-easy';
+    if (score < 0.6) return 'diff-medium';
+    return 'diff-hard';
+}
+
+function sortArrow(col, sortState) {
+    return sortState.col === col ? (sortState.asc ? ' ▲' : ' ▼') : '';
+}
+
+function genericSort(arr, col, asc) {
+    arr.sort((a, b) => {
+        let va = a[col], vb = b[col];
+        if (typeof va === 'string') va = va.toLowerCase();
+        if (typeof vb === 'string') vb = vb.toLowerCase();
+        if (va === null || va === undefined) va = -1;
+        if (vb === null || vb === undefined) vb = -1;
+        if (va < vb) return asc ? -1 : 1;
+        if (va > vb) return asc ? 1 : -1;
+        return 0;
+    });
+}
+
+function buildHead(columns, sortState) {
+    const cells = columns.map(c => {
+        const titleAttr = c.title ? ` title="${escapeHtml(c.title)}"` : '';
+        if (!c.sortable) return `<th${titleAttr}>${escapeHtml(c.label)}</th>`;
+        const arrow = sortArrow(c.key, sortState);
+        return `<th data-col="${escapeHtml(c.key)}" class="sortable"${titleAttr}>${escapeHtml(c.label)}${arrow}</th>`;
+    }).join('');
+    return `<tr>${cells}</tr>`;
+}
+
+function attachHeadHandlers(headEl, columns, sortFn) {
+    columns.forEach(c => {
+        if (!c.sortable) return;
+        const th = headEl.querySelector(`th[data-col="${c.key}"]`);
+        if (th) th.addEventListener('click', () => sortFn(c.key, c.asc));
+    });
+}
+
+function sortLemmas(col, defaultAsc) {
+    if (currentSort.col === col) currentSort.asc = !currentSort.asc;
+    else { currentSort.col = col; currentSort.asc = !!defaultAsc; }
+    genericSort(currentLemmas, col, currentSort.asc);
+    renderLemmasTable();
+}
+
+function sortDifficulty(col, defaultAsc) {
+    closeBookDetailsInline();
+    sectionOffsets = { easy: 10, study: 10, hard: 10 };
+    if (currentDiffSort.col === col) currentDiffSort.asc = !currentDiffSort.asc;
+    else { currentDiffSort.col = col; currentDiffSort.asc = !!defaultAsc; }
+    genericSort(currentRankings, col, currentDiffSort.asc);
+    renderRankingsTable();
+}
+
+function expandSection(key, amount) {
+    sectionOffsets[key] += amount;
+    renderRankingsTable();
+}
+
+function resetDiffSort() {
+    closeBookDetailsInline();
+    sectionOffsets = { easy: 10, study: 10, hard: 10 };
+    currentDiffSort = { col: '_keep', asc: true };
+    currentRankings = [...originalRankings];
+    renderRankingsTable();
+}
+
+function destroyChart(chart) { if (chart) chart.destroy(); }
+
+function aggregateKnowledge(rankings) {
+    const totals = {};
+    BUCKET_ORDER.forEach(k => { totals[k] = 0; });
+    rankings.forEach(item => {
+        const b = item.breakdown || {};
+        BUCKET_ORDER.forEach(k => { totals[k] += b[k] || 0; });
+    });
+    return totals;
+}
+
+function renderOverallChart(data) {
+    const totals = aggregateKnowledge(data.recommendations || []);
+    destroyChart(overallChart);
+    overallChart = new Chart(document.getElementById('analysis-overall-chart'), {
+        type: 'doughnut',
+        data: {
+            labels: CHART_BUCKET_ORDER.map(k => BUCKET_LABELS[k]),
+            datasets: [{
+                data: CHART_BUCKET_ORDER.map(k => totals[k]),
+                backgroundColor: CHART_BUCKET_ORDER.map(k => BUCKET_COLORS[k]),
+                borderColor: '#fff',
+                borderWidth: 1,
+            }],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'right', labels: { boxWidth: 12, padding: 6, font: { size: 11 } } },
+                tooltip: {
+                    callbacks: {
+                        label: ctx => {
+                            const total = ctx.dataset.data.reduce((a, b) => a + b, 0);
+                            const pct = total > 0 ? ((ctx.raw / total) * 100).toFixed(1) : '0.0';
+                            return `${ctx.label}: ${ctx.raw.toLocaleString()} (${pct}%)`;
+                        },
+                    },
+                },
+            },
+        },
+    });
+}
+
+function scatterColor(book, isSelected) {
+    if (isSelected) return '#3498db';
+    const z = book.learning_zone_score;
+    if (z >= 0.7) return 'rgba(39, 174, 96, 0.85)';
+    if (z >= 0.3) return 'rgba(243, 156, 18, 0.85)';
+    return 'rgba(127, 140, 141, 0.65)';
+}
+
+function renderScatterChart(data) {
+    const rankings = data.recommendations || [];
+    destroyChart(scatterChart);
+    const ctx = document.getElementById('analysis-scatter-chart');
+
+    const points = rankings.map(b => ({
+        x: b.difficulty * 100,
+        y: b.importance_score,
+        r: 5 + Math.min(12, Math.log10(Math.max(b.total_tokens, 10))) * 1.5,
+        bookId: b.book_id,
+        title: b.book_title,
+        difficulty: b.difficulty,
+        importance: b.importance_score,
+        learningZone: b.learning_zone_score,
+        unknown: b.unknown_ratio,
+        level1: b.level1_ratio,
+    }));
+
+    scatterChart = new Chart(ctx, {
+        type: 'bubble',
+        data: {
+            datasets: [{
+                label: 'Books',
+                data: points,
+                backgroundColor: ctx2 => {
+                    const p = ctx2.raw;
+                    return scatterColor(p, p && p.bookId === selectedBookId);
+                },
+                borderColor: ctx2 => {
+                    const p = ctx2.raw;
+                    return p && p.bookId === selectedBookId ? '#1f4e79' : 'rgba(0,0,0,0.15)';
+                },
+                borderWidth: ctx2 => {
+                    const p = ctx2.raw;
+                    return p && p.bookId === selectedBookId ? 3 : 1;
+                },
+            }],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            onClick: (evt, items) => {
+                if (!items || items.length === 0) return;
+                const point = items[0].element.$context.raw;
+                if (point && point.bookId !== undefined) {
+                    showBookDetailsInline(point.bookId, true);
+                    document.getElementById('rankings-table').scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+            },
+            scales: {
+                x: { title: { display: true, text: 'Difficulty (%)' }, min: 0, max: 100 },
+                y: { title: { display: true, text: 'Importance' }, beginAtZero: true },
+            },
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    callbacks: {
+                        label: ctx2 => {
+                            const p = ctx2.raw;
+                            return [
+                                p.title,
+                                `Difficulty: ${(p.difficulty * 100).toFixed(1)}%`,
+                                `Importance: ${p.importance.toFixed(3)}`,
+                                `Learning zone: ${p.learningZone.toFixed(2)}`,
+                                `Unknown: ${(p.unknown * 100).toFixed(1)}%`,
+                                `Level 1: ${(p.level1 * 100).toFixed(1)}%`,
+                            ];
+                        },
+                    },
+                },
+            },
+        },
+    });
+}
+
+function renderSummary(data) {
+    const target = data.weights ? (data.weights.target_difficulty ?? 0.25) : 0.25;
+    const scopeLabel = data.scope === 'language'
+        ? `All ${escapeHtml(data.language)} books`
+        : 'Selected books only';
+    document.getElementById('analysis-summary').innerHTML = `
+        <div class="results-summary">
+            <p><strong>Language:</strong> ${escapeHtml(data.language)}</p>
+            <p><strong>Total tokens:</strong> ${data.total_tokens.toLocaleString()}</p>
+            <p><strong>Unique lemmas:</strong> ${data.total_unique_lemmas.toLocaleString()}</p>
+            <p><strong>Pages analyzed:</strong> ${data.total_texts}</p>
+            <p><strong>Target difficulty:</strong> ${(target * 100).toFixed(0)}%</p>
+            <p><strong>Importance scope:</strong> ${scopeLabel}</p>
+            <p><strong>Excluded:</strong> stopwords + ignored terms</p>
+        </div>
+    `;
+}
+
+function rankingRowHtml(d, i) {
+    const isSelected = selectedBookId === d.book_id;
+    return `
+        <tr class="analysis-book-row ${isSelected ? 'selected-row' : ''}" data-book-id="${d.book_id}">
+            <td>${i + 1}</td>
+            <td><a href="${LUTE_URL}/read/${d.book_id}" target="_blank">${escapeHtml(d.book_title)}</a></td>
+            <td>${vocabStars(d.imp_norm)}</td>
+            <td class="row-actions">
+                <button type="button" class="btn-small" onclick="toggleBookDetailsInline(${d.book_id})">${isSelected ? 'Hide' : 'Details'}</button>
+                <a href="/book/${d.book_id}" class="btn-small">Full page</a>
+            </td>
+        </tr>
+    `;
+}
+
+function getBookSection(book) {
+    // Sections reflect distance from the user's target difficulty (set via the slider).
+    // The backend tags each book with `bin` (in_zone | below_zone | above_zone).
+    // Fallback to absolute thresholds if the field is missing (e.g. cached old payload).
+    if (book.bin === 'below_zone') return 'easy';
+    if (book.bin === 'in_zone')    return 'study';
+    if (book.bin === 'above_zone') return 'hard';
+    const d = book.difficulty || 0;
+    if (d < 0.20) return 'easy';
+    if (d < 0.50) return 'study';
+    return 'hard';
+}
+
+function renderRankingsTable() {
+    const head = document.getElementById('rankings-head');
+    const body = document.getElementById('rankings-body');
+    head.innerHTML = buildHead(RANKING_COLUMNS, currentDiffSort);
+    attachHeadHandlers(head, RANKING_COLUMNS, sortDifficulty);
+
+    const sections = { easy: [], study: [], hard: [] };
+    currentRankings.forEach(b => {
+        const s = getBookSection(b);
+        sections[s].push(b);
+    });
+
+    const SECTION_LABELS = {
+        easy: 'Easier than your target',
+        study: 'On target',
+        hard: 'Harder than your target',
+    };
+
+    let html = '';
+    let rowIndex = 0;
+    for (const key of ['easy', 'study', 'hard']) {
+        if (sections[key].length === 0) continue;
+        html += `<tr class="section-header-row"><td colspan="${RANKING_COLSPAN}" class="section-header">${SECTION_LABELS[key]}</td></tr>`;
+        const visibleCount = Math.min(sectionOffsets[key], sections[key].length);
+        sections[key].slice(0, visibleCount).forEach(d => {
+            html += rankingRowHtml(d, rowIndex++);
+        });
+        const remaining = sections[key].length - visibleCount;
+        if (remaining > 0) {
+            html += `<tr class="show-more-row"><td colspan="${RANKING_COLSPAN}" class="show-more-cell">
+                <button type="button" class="btn-small" onclick="expandSection('${key}', 10)">Show 10 more (${remaining} remaining)</button>
+            </td></tr>`;
+        }
+    }
+
+    // Destroy old inline chart before replacing DOM
+    if (bookDetailChart) { bookDetailChart.destroy(); bookDetailChart = null; }
+    const savedBookId = selectedBookId;
+    selectedBookId = null;
+
+    body.innerHTML = html;
+
+    // Restore detail panel if the selected book is still in the visible rows
+    if (savedBookId) {
+        const row = document.querySelector(`tr.analysis-book-row[data-book-id="${savedBookId}"]`);
+        if (row) showBookDetailsInline(savedBookId, false);
+    }
+}
+
+function renderLemmasTable() {
+    const head = document.getElementById('lemmas-head');
+    const body = document.getElementById('lemmas-body');
+    head.innerHTML = buildHead(LEMMA_COLUMNS, currentSort);
+    attachHeadHandlers(head, LEMMA_COLUMNS, sortLemmas);
+    const visibleLemmas = showWellKnownLemmas
+        ? currentLemmas
+        : currentLemmas.filter(l => l.user_status !== 99);
+    body.innerHTML = visibleLemmas.map((l, i) => `
+        <tr>
+            <td>${i + 1}</td>
+            <td>${escapeHtml(l.lemma)}</td>
+            <td>${l.frequency}</td>
+            <td>${l.dispersion.toFixed(3)}</td>
+            <td>${l.u_score.toFixed(3)}</td>
+            <td class="${statusClass(l.user_status)}">${statusLabel(l.user_status)}</td>
+            <td class="word-forms">${escapeHtml(l.word_forms)}</td>
+        </tr>
+    `).join('');
+}
+
+function bucketRow(label, count, denominator, color, showPct = true) {
+    const pctStr = showPct && denominator > 0
+        ? ` <span class="bucket-pct">(${((count / denominator) * 100).toFixed(1)}%)</span>`
+        : '';
+    return `
+        <div class="bucket-row">
+            <span class="bucket-swatch" style="background:${color}"></span>
+            <span class="bucket-label">${escapeHtml(label)}</span>
+            <span class="bucket-value">${count.toLocaleString()}${pctStr}</span>
+        </div>
+    `;
+}
+
+function inlineDetailHtml(book) {
+    const breakdown = book.breakdown || {};
+    const bucketTotal = BUCKET_ORDER.reduce((a, k) => a + (breakdown[k] || 0), 0);
+    const scoredTotal = CHART_BUCKET_ORDER.reduce((a, k) => a + (breakdown[k] || 0), 0);
+    // Scored buckets shown as % of content words (stopwords excluded)
+    const scoredBucketRows = CHART_BUCKET_ORDER.map(k =>
+        bucketRow(BUCKET_LABELS[k], breakdown[k] || 0, scoredTotal, BUCKET_COLORS[k])
+    ).join('');
+    // Stopwords and ignored shown with counts only (they are excluded from all % calculations)
+    const excludedRows = [
+        bucketRow(BUCKET_LABELS['ignored'], breakdown['ignored'] || 0, 0, BUCKET_COLORS['ignored'], false),
+        bucketRow(BUCKET_LABELS['stopword'], breakdown['stopword'] || 0, 0, BUCKET_COLORS['stopword'], false),
+    ].join('');
+
+    const dl = diffLabel(book.difficulty);
+    const fl = fitLabel(book.learning_zone_score);
+
+    return `
+        <div class="inline-detail">
+            <div class="inline-detail-header">
+                <div>
+                    <h3>${escapeHtml(book.book_title)}</h3>
+                    <p class="chart-help">
+                        <span title="Vocabulary utility relative to your current selection — rating changes if you change word levels or book selection">Vocab ${vocabStars(book.imp_norm)}</span> ·
+                        <span class="fit-badge ${dl.cls}">${dl.text}</span> <span class="fit-badge ${fl.cls}">${fl.text}</span>
+                    </p>
+                </div>
+                <div class="analysis-detail-actions">
+                    <a href="/book/${book.book_id}" class="btn-small">Open full details</a>
+                    <a href="${LUTE_URL}/read/${book.book_id}" target="_blank" class="btn-small">Read in Lute</a>
+                    <button type="button" class="btn-small" onclick="closeBookDetailsInline()">Close</button>
+                </div>
+            </div>
+            <div class="inline-detail-grid">
+                <div class="inline-detail-chart">
+                    <div class="chart-container chart-sm">
+                        <canvas id="inline-detail-chart-${book.book_id}"></canvas>
+                    </div>
+                </div>
+                <div class="inline-detail-stats">
+                    <div class="detail-metric"><span title="Words with no Lute entry and no known lemma form, as % of content words (stopwords excluded)">New words</span><strong>${(book.unknown_ratio * 100).toFixed(1)}%</strong></div>
+                    <div class="detail-metric"><span>Tokens</span><strong>${book.total_tokens.toLocaleString()}</strong></div>
+                    <div class="detail-metric"><span>Unique</span><strong>${book.unique_tokens.toLocaleString()}</strong></div>
+                    <div class="detail-metric"><span>Pages</span><strong>${book.pages}</strong></div>
+                </div>
+                <div class="inline-detail-buckets">
+                    <h4>Status breakdown <small>(% of content words)</small></h4>
+                    ${scoredBucketRows}
+                    <div class="bucket-excluded-label">Excluded from scoring:</div>
+                    ${excludedRows}
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+function renderInlineDetailChart(book) {
+    const breakdown = book.breakdown || {};
+    const canvas = document.getElementById(`inline-detail-chart-${book.book_id}`);
+    if (!canvas) return;
+    destroyChart(bookDetailChart);
+    bookDetailChart = new Chart(canvas, {
+        type: 'doughnut',
+        data: {
+            labels: CHART_BUCKET_ORDER.map(k => BUCKET_LABELS[k]),
+            datasets: [{
+                data: CHART_BUCKET_ORDER.map(k => breakdown[k] || 0),
+                backgroundColor: CHART_BUCKET_ORDER.map(k => BUCKET_COLORS[k]),
+                borderColor: '#fff',
+                borderWidth: 1,
+            }],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'right', labels: { boxWidth: 12, padding: 6, font: { size: 11 } } },
+                tooltip: {
+                    callbacks: {
+                        label: ctx => {
+                            const total = ctx.dataset.data.reduce((a, b) => a + b, 0);
+                            const pct = total > 0 ? ((ctx.raw / total) * 100).toFixed(1) : '0.0';
+                            return `${ctx.label}: ${ctx.raw.toLocaleString()} (${pct}%)`;
+                        },
+                    },
+                },
+            },
+        },
+    });
+}
+
+function showBookDetailsInline(bookId, scrollIntoView = false) {
+    closeBookDetailsInline();
+    const book = currentRankings.find(b => b.book_id === bookId);
+    if (!book) return;
+
+    const row = document.querySelector(`tr.analysis-book-row[data-book-id="${bookId}"]`);
+    if (!row) return;
+
+    selectedBookId = bookId;
+    row.classList.add('selected-row');
+    // Update the button label on the row
+    const btn = row.querySelector('button.btn-small');
+    if (btn) btn.textContent = 'Hide';
+
+    const detailRow = document.createElement('tr');
+    detailRow.id = 'inline-detail-row';
+    detailRow.className = 'inline-detail-row';
+    const td = document.createElement('td');
+    td.colSpan = RANKING_COLSPAN;
+    td.innerHTML = inlineDetailHtml(book);
+    detailRow.appendChild(td);
+    row.parentNode.insertBefore(detailRow, row.nextSibling);
+
+    renderInlineDetailChart(book);
+    if (scatterChart) scatterChart.update();
+
+    if (scrollIntoView) {
+        detailRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+}
+
+function toggleBookDetailsInline(bookId) {
+    if (selectedBookId === bookId) {
+        closeBookDetailsInline();
+    } else {
+        showBookDetailsInline(bookId);
+    }
+}
+
+function closeBookDetailsInline() {
+    const existing = document.getElementById('inline-detail-row');
+    if (existing) existing.remove();
+    document.querySelectorAll('.analysis-book-row.selected-row').forEach(r => {
+        r.classList.remove('selected-row');
+        const btn = r.querySelector('button.btn-small');
+        if (btn) btn.textContent = 'Details';
+    });
+    if (bookDetailChart) { bookDetailChart.destroy(); bookDetailChart = null; }
+    selectedBookId = null;
+    if (scatterChart) scatterChart.update();
+}
+
+function renderResults(data) {
+    lastFullData = data;
+    currentLemmas = data.lemmas || [];
+    currentRankings = [...(data.recommendations || [])];
+    originalRankings = [...(data.recommendations || [])];
+    currentWeights = data.weights || null;
+    selectedBookId = null;
+    sectionOffsets = { easy: 10, study: 10, hard: 10 };
+
+    currentRankings.forEach(r => { r.learning_value = r.importance_score * (r.level1_ratio + r.unknown_ratio); });
+    originalRankings.forEach(r => { r.learning_value = r.importance_score * (r.level1_ratio + r.unknown_ratio); });
+
+    // Apply current sort to fresh data
+    if (currentSort.col && currentSort.col !== '_keep') {
+        genericSort(currentLemmas, currentSort.col, currentSort.asc);
+    }
+    if (currentDiffSort.col && currentDiffSort.col !== '_keep') {
+        genericSort(currentRankings, currentDiffSort.col, currentDiffSort.asc);
+    }
+
+    renderSummary(data);
+    renderRankingsTable();
+    renderLemmasTable();
+}
+
+function renderAnalysisOutput(data) {
+    document.getElementById('analysis-empty').classList.add('hidden');
+    document.getElementById('analysis-loading').classList.add('hidden');
+    document.getElementById('analysis-content').classList.remove('hidden');
+    renderResults(data);
+    renderOverallChart(data);
+    renderScatterChart(data);
+    writeJSON(STATE_KEYS.analysis, data);
+    try { localStorage.setItem(STATE_KEYS.analysis, JSON.stringify(data)); } catch (_) {}
+}
+
+function restoreSavedAnalysis() {
+    const saved = readJSON(STATE_KEYS.analysis, null);
+    if (!saved) return;
+    document.getElementById('analysis-empty').classList.add('hidden');
+    document.getElementById('analysis-loading').classList.add('hidden');
+    document.getElementById('analysis-content').classList.remove('hidden');
+    renderResults(saved);
+    renderOverallChart(saved);
+    renderScatterChart(saved);
+}
+
+function renderAnalysisError(message) {
+    document.getElementById('analysis-empty').classList.add('hidden');
+    document.getElementById('analysis-loading').classList.add('hidden');
+    document.getElementById('analysis-content').classList.remove('hidden');
+    document.getElementById('analysis-summary').innerHTML = `<p class="error">${escapeHtml(message)}</p>`;
+}
+
+function showAnalysisLoading() {
+    document.getElementById('analysis-empty').classList.add('hidden');
+    document.getElementById('analysis-content').classList.add('hidden');
+    document.getElementById('analysis-loading').classList.remove('hidden');
+}
+
+// Event listeners
+document.getElementById('btn-filter').addEventListener('click', loadBooks);
+document.getElementById('btn-filter-clear').addEventListener('click', () => {
+    document.getElementById('filter-search').value = '';
+    document.getElementById('filter-language').value = '';
+    loadBooks();
+});
+document.getElementById('filter-search').addEventListener('keyup', e => {
+    if (e.key === 'Enter') loadBooks();
+});
+document.getElementById('filter-language').addEventListener('change', loadBooks);
+
+document.getElementById('books-body').addEventListener('change', updateAnalyzeButton);
+
+document.getElementById('check-all').addEventListener('change', e => {
+    document.querySelectorAll('.book-check').forEach(cb => cb.checked = e.target.checked);
+    updateAnalyzeButton();
+});
+
+document.getElementById('btn-select-all').addEventListener('click', () => {
+    document.querySelectorAll('.book-check').forEach(cb => cb.checked = true);
+    document.getElementById('check-all').checked = true;
+    updateAnalyzeButton();
+});
+
+document.getElementById('btn-deselect-all').addEventListener('click', () => {
+    document.querySelectorAll('.book-check').forEach(cb => cb.checked = false);
+    document.getElementById('check-all').checked = false;
+    updateAnalyzeButton();
+});
+
+document.getElementById('btn-analyze').addEventListener('click', () => analyzeBooks('selected'));
+document.getElementById('btn-analyze-language').addEventListener('click', () => analyzeBooks('language'));
+
+document.getElementById('learning-preference').addEventListener('input', e => {
+    const value = parseInt(e.target.value, 10) || 0;
+    saveTargetDifficulty(value);
+});
+
+document.getElementById('show-well-known').addEventListener('change', e => {
+    showWellKnownLemmas = e.target.checked;
+    renderLemmasTable();
+});
+
+// Restore filter inputs from sessionStorage
+(function restoreFilterInputs() {
+    const savedFilter = readStr(STATE_KEYS.filter, '');
+    const savedLang = readStr(STATE_KEYS.language, '');
+    if (savedFilter) document.getElementById('filter-search').value = savedFilter;
+    if (savedLang) document.getElementById('filter-language').value = savedLang;
+})();
+
+// Initial load
+const startTab = readStr(STATE_KEYS.activeTab, 'books');
+activateMainTab(startTab === 'analysis' && readJSON(STATE_KEYS.analysis, null) ? 'analysis' : 'books');
+loadTargetDifficulty();
+restoreSavedAnalysis();
+loadBooks();
+</script>
+{% endblock %}

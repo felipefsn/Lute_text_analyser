@@ -1,0 +1,586 @@
+{% extends "base.html" %}
+
+{% block title %}{{ book_title }} — Lute Text Analyzer{% endblock %}
+
+{% block head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="detail-header">
+    <a href="/" class="back-link">&larr; Back to books</a>
+    <h2>{{ book_title }}</h2>
+    <p class="detail-meta">{{ language }} &middot; <a href="{{ lute_url }}/read/{{ book_id }}" target="_blank">Read in Lute</a></p>
+</div>
+
+<div id="loading" class="loading">
+    <div class="spinner"></div>
+    <p>Analyzing book… large books with many pages can take a few seconds.</p>
+</div>
+
+<div id="dashboard" class="hidden">
+    <!-- Row 1: Overview cards -->
+    <div class="cards-row" id="overview-cards"></div>
+
+    <!-- Ranking score breakdown (shown when analysis data is available in session) -->
+    <div id="ranking-breakdown" class="chart-card hidden"></div>
+
+    <!-- Row 2: Knowledge donut + Frequency tier bars -->
+    <div class="chart-row">
+        <div class="chart-card">
+            <h3>Your Knowledge Distribution</h3>
+            <div class="chart-container chart-sm">
+                <canvas id="chart-knowledge"></canvas>
+            </div>
+        </div>
+        <div class="chart-card">
+            <h3>Knowledge by Frequency Tier</h3>
+            <div class="chart-container chart-sm">
+                <canvas id="chart-tiers"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- Row 3: Difficulty across pages -->
+    <div class="chart-row">
+        <div class="chart-card wide">
+            <h3>Difficulty Progression Across Pages</h3>
+            <div class="chart-container chart-wide">
+                <canvas id="chart-progression"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- Row 4: New words per page + Coverage curve -->
+    <div class="chart-row">
+        <div class="chart-card">
+            <h3>New Words Introduced Per Page</h3>
+            <div class="chart-container chart-sm">
+                <canvas id="chart-new-words"></canvas>
+            </div>
+        </div>
+        <div class="chart-card">
+            <h3>Vocabulary Coverage Curve</h3>
+            <p class="chart-help">Know the top N words → understand ~X% of this book. Hover a point to see the word.</p>
+            <div class="chart-container chart-sm">
+                <canvas id="chart-coverage"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- Row 5: Top unknown words + Top learning words -->
+    <div class="chart-row">
+        <div class="chart-card">
+            <h3>New Words — Highest Impact</h3>
+            <p class="chart-help">Words you've never seen, sorted by corpus importance (U-score) when analysis data is available, otherwise by frequency in this book. High corpus value means learning this word unlocks more text across your entire library.</p>
+            <div class="word-list" id="unknown-words"></div>
+        </div>
+        <div class="chart-card">
+            <h3>Words in Progress</h3>
+            <p class="chart-help">Words you've started learning (Levels 1–4) that appear in this book. These are your highest-leverage review targets — you already know them partially and seeing them here reinforces acquisition.</p>
+            <div class="word-list" id="learning-words"></div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const BOOK_ID = {{ book_id }};
+const LUTE_URL = {{ lute_url | tojson }};
+
+const COLORS = {
+    knownAlpha: 'rgba(39, 174, 96, 0.7)',
+    unknownAlpha: 'rgba(231, 76, 60, 0.7)',
+    learningAlpha: 'rgba(230, 126, 34, 0.7)',
+    newUnique: 'rgba(52, 152, 219, 0.7)',
+    newUnknown: 'rgba(231, 76, 60, 0.5)',
+    coverageKnown: 'rgba(39, 174, 96, 0.6)',
+    coverageUnknown: 'rgba(231, 76, 60, 0.6)',
+    line: '#3498db',
+    unknown: '#e74c3c',
+};
+
+const BUCKET_LABELS = {
+    well_known:  'Well known (99)',
+    level5:      'Level 5 (Learned)',
+    level4:      'Level 4',
+    level3:      'Level 3',
+    level2:      'Level 2',
+    level1:      'Level 1',
+    lemma_known: 'Lemma known (status 0)',
+    unknown:     'New words',
+    ignored:     'Ignored',
+    stopword:    'Stopwords',
+};
+const BUCKET_ORDER = [
+    'well_known', 'level5', 'level4', 'level3', 'level2', 'level1',
+    'lemma_known', 'unknown', 'ignored', 'stopword',
+];
+const CHART_BUCKET_ORDER = [
+    'well_known', 'level5', 'level4', 'level3', 'level2', 'level1',
+    'lemma_known', 'unknown',
+];
+const BUCKET_COLORS = {
+    well_known:  '#1e8449',
+    level5:      '#27ae60',
+    level4:      '#52be80',
+    level3:      '#f4d03f',
+    level2:      '#f39c12',
+    level1:      '#d35400',
+    lemma_known: '#3498db',
+    unknown:     '#c0392b',
+    ignored:     '#7f8c8d',
+    stopword:    '#bdc3c7',
+};
+
+Chart.defaults.font.family = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+Chart.defaults.font.size = 12;
+(function(){
+    const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+    Chart.defaults.color = dark ? '#8a8f9e' : '#666';
+    Chart.defaults.borderColor = dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.1)';
+})();
+
+// Load cached analysis data from the books tab (if the user came from there)
+let lemmaImportance = {};
+let bookRecommendation = null;
+let allRecommendations = [];
+let analysisWeights = null;
+(function loadSessionAnalysis() {
+    try {
+        const raw = sessionStorage.getItem('lute-text-analyzer.lastAnalysis')
+                 || localStorage.getItem('lute-text-analyzer.lastAnalysis');
+        if (!raw) return;
+        const analysis = JSON.parse(raw);
+        if (analysis.lemmas) {
+            analysis.lemmas.forEach(l => { lemmaImportance[l.lemma] = l.u_score; });
+        }
+        if (analysis.recommendations) {
+            allRecommendations = analysis.recommendations;
+            bookRecommendation = analysis.recommendations.find(r => r.book_id === BOOK_ID) || null;
+        }
+        analysisWeights = analysis.weights || null;
+    } catch (_) {}
+})();
+
+fetch(`/book/${BOOK_ID}/data`)
+    .then(r => r.json())
+    .then(data => {
+        document.getElementById('loading').classList.add('hidden');
+        document.getElementById('dashboard').classList.remove('hidden');
+        renderDashboard(data);
+    })
+    .catch(err => {
+        document.getElementById('loading').innerHTML =
+            `<p class="error">Failed to load: ${err.message}</p>`;
+    });
+
+function renderDashboard(data) {
+    renderOverviewCards(data);
+    renderRankingBreakdown();
+    renderKnowledgeDonut(data);
+    renderFrequencyTiers(data);
+    renderProgression(data);
+    renderNewWords(data);
+    renderCoverage(data);
+    renderUnknownWords(data);
+    renderLearningWords(data);
+}
+
+function renderRankingBreakdown() {
+    const section = document.getElementById('ranking-breakdown');
+    if (!section || !bookRecommendation || allRecommendations.length === 0) return;
+
+    const rec = bookRecommendation;
+    const impScores = allRecommendations.map(r => r.importance_score);
+    const impMin = Math.min(...impScores);
+    const impMax = Math.max(...impScores);
+    const impRange = impMax - impMin;
+    const impNorm = impRange > 0 ? (rec.importance_score - impMin) / impRange : 1.0;
+
+    const target = analysisWeights ? (analysisWeights.target_difficulty ?? 0.25) : 0.25;
+    const tolerance = analysisWeights ? (analysisWeights.tolerance ?? 0.05) : 0.05;
+    const diffPct = (rec.difficulty * 100).toFixed(0);
+    const targetPct = (target * 100).toFixed(0);
+    const tolPct = (tolerance * 100).toFixed(0);
+
+    const bin = rec.bin || (Math.abs(rec.difficulty - target) <= tolerance
+        ? 'in_zone'
+        : (rec.difficulty < target ? 'below_zone' : 'above_zone'));
+
+    const BIN_INFO = {
+        in_zone:    { label: 'On target',                 cls: 'badge-easy' },
+        below_zone: { label: 'Easier than your target',   cls: 'badge-moderate' },
+        above_zone: { label: 'Harder than your target',   cls: 'badge-hard' },
+    };
+    const binInfo = BIN_INFO[bin];
+
+    // Rank within the same bin.
+    const sameBin = allRecommendations.filter(r => (r.bin || bin) === bin);
+    const binRank = sameBin.findIndex(r => r.book_id === BOOK_ID) + 1;
+    const overallRank = allRecommendations.findIndex(r => r.book_id === BOOK_ID) + 1;
+    const rankTotal = allRecommendations.length;
+
+    let vocabSummary;
+    if (impNorm >= 0.80) vocabSummary = 'Excellent vocabulary utility for this batch';
+    else if (impNorm >= 0.50) vocabSummary = 'Good vocabulary utility for this batch';
+    else vocabSummary = 'Below-average vocabulary utility for this batch';
+
+    let binExplanation;
+    if (bin === 'in_zone') {
+        binExplanation = `Difficulty ${diffPct}% sits within ±${tolPct}% of your ${targetPct}% target — in the zone.`;
+    } else if (bin === 'below_zone') {
+        binExplanation = `Difficulty ${diffPct}% is below your ${targetPct}% target (tolerance ±${tolPct}%) — likely too easy for active study.`;
+    } else {
+        binExplanation = `Difficulty ${diffPct}% is above your ${targetPct}% target (tolerance ±${tolPct}%) — likely too hard for productive study.`;
+    }
+
+    section.innerHTML = `
+        <h3>How this book was ranked</h3>
+        <p class="chart-help">Books are first grouped by distance to your target difficulty, then ordered by vocabulary utility within each group.</p>
+        <div class="score-breakdown">
+            <div class="score-total">
+                <span class="fit-badge ${binInfo.cls}">${binInfo.label}</span>
+                Ranked <strong>#${binRank} of ${sameBin.length}</strong> in this group
+                (overall #${overallRank} of ${rankTotal})
+            </div>
+            <div class="score-bar-wrap">
+                <div class="score-stacked-bar">
+                    <div class="score-bar-imp" style="width:${Math.round(impNorm * 100)}%" title="Vocabulary value (normalized within batch): ${(impNorm * 100).toFixed(0)} / 100 pts">
+                        ${impNorm > 0.15 ? `${(impNorm * 100).toFixed(0)} pts` : ''}
+                    </div>
+                </div>
+                <div class="score-bar-legend">
+                    <span class="score-legend-imp">Vocabulary utility: ${(impNorm * 100).toFixed(0)} / 100 pts</span>
+                </div>
+            </div>
+            <p class="score-interpretation">${vocabSummary}. ${binExplanation}</p>
+        </div>
+    `;
+    section.classList.remove('hidden');
+}
+
+function renderOverviewCards(data) {
+    const o = data.overall;
+    const b = o.breakdown || {};
+    const diffPct = (o.difficulty * 100).toFixed(1);
+    const unkPct = (o.unknown_ratio * 100).toFixed(1);
+    const scoredKeys = ['well_known', 'level5', 'level4', 'level3', 'level2', 'level1', 'lemma_known', 'unknown'];
+    const scoredTokens = scoredKeys.reduce((a, k) => a + (b[k] || 0), 0);
+    const knownTokens = (b.well_known || 0) + (b.level5 || 0) + (b.lemma_known || 0);
+    const knownPct = scoredTokens > 0 ? ((knownTokens / scoredTokens) * 100).toFixed(1) : '0.0';
+
+    const diffClass = o.difficulty < 0.3 ? 'card-easy' : o.difficulty < 0.6 ? 'card-medium' : 'card-hard';
+
+    document.getElementById('overview-cards').innerHTML = `
+        <div class="card ${diffClass}">
+            <div class="card-value">${diffPct}%</div>
+            <div class="card-label">Difficulty</div>
+        </div>
+        <div class="card">
+            <div class="card-value">${knownPct}%</div>
+            <div class="card-label">Words You Know</div>
+        </div>
+        <div class="card">
+            <div class="card-value">${unkPct}%</div>
+            <div class="card-label">New Words</div>
+        </div>
+        <div class="card">
+            <div class="card-value">${o.unique_tokens.toLocaleString()}</div>
+            <div class="card-label">Unique Words</div>
+        </div>
+        <div class="card">
+            <div class="card-value">${o.total_tokens.toLocaleString()}</div>
+            <div class="card-label">Total Words</div>
+        </div>
+        <div class="card">
+            <div class="card-value">${o.pages}</div>
+            <div class="card-label">Pages</div>
+        </div>
+    `;
+}
+
+function renderKnowledgeDonut(data) {
+    const b = data.overall.breakdown || {};
+    new Chart(document.getElementById('chart-knowledge'), {
+        type: 'doughnut',
+        data: {
+            labels: CHART_BUCKET_ORDER.map(k => BUCKET_LABELS[k]),
+            datasets: [{
+                data: CHART_BUCKET_ORDER.map(k => b[k] || 0),
+                backgroundColor: CHART_BUCKET_ORDER.map(k => BUCKET_COLORS[k]),
+                borderWidth: 1,
+                borderColor: '#fff',
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'right', labels: { boxWidth: 12, padding: 6, font: { size: 11 } } },
+                tooltip: {
+                    callbacks: {
+                        label: ctx => {
+                            const total = ctx.dataset.data.reduce((a, b) => a + b, 0);
+                            const pct = total > 0 ? ((ctx.raw / total) * 100).toFixed(1) : '0.0';
+                            return `${ctx.label}: ${ctx.raw.toLocaleString()} (${pct}%)`;
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+function renderFrequencyTiers(data) {
+    const tiers = data.frequency_tiers;
+    new Chart(document.getElementById('chart-tiers'), {
+        type: 'bar',
+        data: {
+            labels: tiers.map(t => t.tier),
+            datasets: [
+                { label: 'Known', data: tiers.map(t => t.known), backgroundColor: COLORS.knownAlpha },
+                { label: 'Learning', data: tiers.map(t => t.learning), backgroundColor: COLORS.learningAlpha },
+                { label: 'Unknown', data: tiers.map(t => t.unknown), backgroundColor: COLORS.unknownAlpha },
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                x: { stacked: true },
+                y: { stacked: true, title: { display: true, text: 'Unique words' } }
+            },
+            plugins: {
+                legend: { position: 'top' },
+                tooltip: {
+                    callbacks: {
+                        afterBody: (items) => {
+                            const idx = items[0].dataIndex;
+                            const t = tiers[idx];
+                            const pct = t.total > 0 ? ((t.known / t.total) * 100).toFixed(0) : 0;
+                            return `${pct}% known in this tier`;
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+function renderProgression(data) {
+    const pages = data.page_progression;
+    new Chart(document.getElementById('chart-progression'), {
+        type: 'line',
+        data: {
+            labels: pages.map(p => 'p.' + p.page),
+            datasets: [
+                {
+                    label: 'Difficulty',
+                    data: pages.map(p => (p.difficulty * 100)),
+                    borderColor: COLORS.line,
+                    backgroundColor: 'rgba(52, 152, 219, 0.1)',
+                    fill: true,
+                    tension: 0.3,
+                    pointRadius: pages.length > 30 ? 1 : 3,
+                },
+                {
+                    label: 'Unknown %',
+                    data: pages.map(p => {
+                        const b = p.breakdown || {};
+                        const keys = ['well_known','level5','level4','level3','level2','level1','lemma_known','unknown'];
+                        const scored = keys.reduce((a, k) => a + (b[k]||0), 0);
+                        return scored > 0 ? (((b.unknown||0) / scored) * 100) : 0;
+                    }),
+                    borderColor: COLORS.unknown,
+                    backgroundColor: 'rgba(231, 76, 60, 0.05)',
+                    fill: true,
+                    tension: 0.3,
+                    pointRadius: pages.length > 30 ? 1 : 3,
+                    borderDash: [4, 4],
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    max: 100,
+                    title: { display: true, text: '%' },
+                }
+            },
+            plugins: {
+                legend: { position: 'top' },
+            },
+            interaction: { mode: 'index', intersect: false },
+        }
+    });
+}
+
+function renderNewWords(data) {
+    const pages = data.new_words_per_page;
+    new Chart(document.getElementById('chart-new-words'), {
+        type: 'bar',
+        data: {
+            labels: pages.map(p => 'p.' + p.page),
+            datasets: [
+                {
+                    label: 'New unique words',
+                    data: pages.map(p => p.new_unique),
+                    backgroundColor: COLORS.newUnique,
+                },
+                {
+                    label: 'Of which unknown',
+                    data: pages.map(p => p.new_unknown),
+                    backgroundColor: COLORS.newUnknown,
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                y: { title: { display: true, text: 'Words' }, beginAtZero: true },
+            },
+            plugins: {
+                legend: { position: 'top' },
+                tooltip: {
+                    callbacks: {
+                        afterBody: (items) => {
+                            const idx = items[0].dataIndex;
+                            return `Cumulative unique: ${pages[idx].total_unique_so_far}`;
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+function renderCoverage(data) {
+    const curve = data.coverage_curve;
+
+    const points = curve.map(c => ({
+        x: c.rank,
+        y: c.coverage_pct * 100,
+        word: c.word,
+        known: c.known,
+    }));
+
+    new Chart(document.getElementById('chart-coverage'), {
+        type: 'line',
+        data: {
+            datasets: [{
+                label: 'Coverage %',
+                data: points,
+                borderColor: COLORS.line,
+                backgroundColor: 'rgba(52, 152, 219, 0.1)',
+                fill: true,
+                tension: 0.3,
+                pointRadius: 0,
+                parsing: false,
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                x: {
+                    type: 'linear',
+                    title: { display: true, text: 'Unique words (by frequency rank)' },
+                    beginAtZero: true,
+                },
+                y: {
+                    beginAtZero: true,
+                    max: 100,
+                    title: { display: true, text: 'Cumulative coverage %' },
+                }
+            },
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    callbacks: {
+                        label: ctx => {
+                            const pt = ctx.raw;
+                            const status = pt.known ? 'Known' : 'Unknown';
+                            return `${pt.word}: ${pt.y.toFixed(1)}% coverage at rank ${pt.x} (${status})`;
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+function renderUnknownWords(data) {
+    const container = document.getElementById('unknown-words');
+    if (!data.top_unknown || data.top_unknown.length === 0) {
+        container.innerHTML = '<p class="no-data">No unknown words found!</p>';
+        return;
+    }
+
+    // Attach corpus U-score when available from the session analysis
+    const words = data.top_unknown.map(item => ({
+        ...item,
+        u_score: lemmaImportance.hasOwnProperty(item.lemma) ? lemmaImportance[item.lemma] : null,
+    }));
+    const hasCorpusData = words.some(w => w.u_score !== null);
+
+    // Sort by U-score descending when corpus data is available, else by count
+    if (hasCorpusData) {
+        words.sort((a, b) => {
+            const ua = a.u_score !== null ? a.u_score : -1;
+            const ub = b.u_score !== null ? b.u_score : -1;
+            return ub - ua;
+        });
+    }
+
+    const maxCount = Math.max(...words.map(w => w.count));
+    container.innerHTML = words.map(item => {
+        const barWidth = (item.count / maxCount * 100).toFixed(0);
+        const formsNote = (item.forms && item.forms.length > 1)
+            ? ` <span class="lemma-note">forms: ${item.forms.map(f => escapeHtml(f.word) + (f.count > 1 ? ` ×${f.count}` : '')).join(', ')}</span>`
+            : '';
+        const corpusBadge = item.u_score !== null
+            ? `<span class="corpus-badge" title="Corpus importance (U-score): how valuable this word is across your entire reading library. Higher = unlocks more text.">corpus ${item.u_score.toFixed(3)}</span>`
+            : '';
+        return `
+            <div class="word-item">
+                <div class="word-bar" style="width: ${barWidth}%; background: ${COLORS.unknownAlpha}"></div>
+                <span class="word-text"><strong>${escapeHtml(item.lemma)}</strong>${formsNote}${corpusBadge}</span>
+                <span class="word-count">${item.count}</span>
+            </div>
+        `;
+    }).join('');
+}
+
+function renderLearningWords(data) {
+    const container = document.getElementById('learning-words');
+    if (data.top_learning.length === 0) {
+        container.innerHTML = '<p class="no-data">No learning words found!</p>';
+        return;
+    }
+    const maxCount = data.top_learning[0].count;
+    container.innerHTML = data.top_learning.map(w => {
+        const barWidth = (w.count / maxCount * 100).toFixed(0);
+        const statusLabel = w.status <= 2 ? 'New' : w.status <= 4 ? 'Learning' : 'Learned';
+        return `
+            <div class="word-item">
+                <div class="word-bar" style="width: ${barWidth}%; background: ${COLORS.learningAlpha}"></div>
+                <span class="word-text">${escapeHtml(w.word)} <span class="status-badge">${statusLabel} (${w.status})</span></span>
+                <span class="word-count">${w.count}</span>
+            </div>
+        `;
+    }).join('');
+}
+
+function escapeHtml(str) {
+    const div = document.createElement('div');
+    div.textContent = str;
+    return div.innerHTML;
+}
+</script>
+{% endblock %}
